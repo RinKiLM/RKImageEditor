@@ -1,0 +1,3 @@
+# Preserve upstream model metadata, workflow hashes and the bytes shipped by the
+# existing Windows release when a worktree is checked out with core.autocrlf.
+app/** -text

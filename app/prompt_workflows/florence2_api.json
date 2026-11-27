@@ -1,0 +1,6 @@
+{
+  "1":{"class_type":"LoadImage","inputs":{"image":"{{image}}"}},
+  "2":{"class_type":"DownloadAndLoadFlorence2Model","inputs":{"model":"microsoft/Florence-2-base-ft","precision":"fp16"}},
+  "3":{"class_type":"Florence2Run","inputs":{"image":["1",0],"florence2_model":["2",0],"text_input":"","task":"more_detailed_caption","fill_mask":true,"keep_model_loaded":false,"max_new_tokens":1024,"num_beams":3,"do_sample":false,"seed":42}},
+  "4":{"class_type":"RKPromptOutput","inputs":{"text":["3",2]}}
+}

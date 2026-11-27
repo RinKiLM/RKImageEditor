@@ -1,0 +1,20 @@
+{
+  "bundle": "<your-minimax-h3-bundle-dir>",
+  "workflow": "up自用二采minimax h3工作流（改自黑鹤大佬）.json",
+  "workflow_sha256": "754020a2012c18d4ac9ecf6632ce76c780cdb2c4ff8e59cec75c984f445ec4cd",
+  "models": {
+    "models/diffusion_models/DasiwaMinimaxH3_dasiwaHybridV2_int8.safetensors": 20967669160,
+    "models/latent_upscale_models/minimax_h3_latent_upscaler_3d_fp16.safetensors": 690592672,
+    "models/loras/TaoMate-H3-3step.safetensors": 1240539224,
+    "models/text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors": 27141342152,
+    "models/vae/minimax_h3_audio_vae_fp32.safetensors": 605254808,
+    "models/vae/minimax_h3_video_vae_fp16.safetensors": 5207808496,
+    "models/vae_approx/taeh3.safetensors": 22709752
+  },
+  "service": "http://127.0.0.1:8192",
+  "changes": [
+    "Map loaded image and prompt to the reference node; optional native first-frame conditioning.",
+    "Keep 8+4 steps, LoRA, sigma shift, sampler, latent upscaler and temporal sampling parameters.",
+    "Replace unavailable preview override and VHS packaging with editor preview and native SaveVideo."
+  ]
+}

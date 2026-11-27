@@ -1,0 +1,42 @@
+[
+  {
+    "file": "RealESRGAN_x2plus.pth",
+    "sha256": "49fafd45f8fd7aa8d31ab2a22d14d91b536c34494a5cfe31eb5d89c2fa266abb",
+    "size": 67061725,
+    "author": "xinntao / Real-ESRGAN",
+    "license": "BSD-3-Clause",
+    "source": "https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.1",
+    "download": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth",
+    "upstream_digest": null
+  },
+  {
+    "file": "RealESRGAN_x4plus_anime_6B.pth",
+    "sha256": "f872d837d3c90ed2e05227bed711af5671a6fd1c9f7d7e91c911a61f155e99da",
+    "size": 17938799,
+    "author": "xinntao / Real-ESRGAN",
+    "license": "BSD-3-Clause",
+    "source": "https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.2.4",
+    "download": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.2.4/RealESRGAN_x4plus_anime_6B.pth",
+    "upstream_digest": null
+  },
+  {
+    "file": "realesr-general-x4v3.pth",
+    "sha256": "8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292",
+    "size": 4885111,
+    "author": "xinntao / Real-ESRGAN",
+    "license": "BSD-3-Clause",
+    "source": "https://github.com/xinntao/Real-ESRGAN/releases/tag/v0.2.5.0",
+    "download": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth",
+    "upstream_digest": null
+  },
+  {
+    "file": "4x_Alchemy.pth",
+    "sha256": "8bafb02ffcbc2fa6f25523f66b9a055bff4b2a851f8bbe34a2f382703eb1c953",
+    "size": 29716107,
+    "author": "renarchi",
+    "license": "CC-BY-4.0",
+    "source": "https://github.com/renarchi/Re-SISR/releases/tag/4x_Alchemy",
+    "download": "https://github.com/renarchi/Re-SISR/releases/download/4x_Alchemy/4x_Alchemy.pth",
+    "upstream_digest": "sha256:8bafb02ffcbc2fa6f25523f66b9a055bff4b2a851f8bbe34a2f382703eb1c953"
+  }
+]

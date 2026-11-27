@@ -1,0 +1,170 @@
+{
+  "1": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "qwen_image_2.1_int8_convrot.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "2": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen3vl_8b_int8_convrot.safetensors",
+      "type": "qwen_image",
+      "device": "default"
+    }
+  },
+  "3": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "qwen_image_2.1_vae_bf16.safetensors"
+    }
+  },
+  "4": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "qwen21_anime_sample.jpg"
+    }
+  },
+  "5": {
+    "class_type": "QwenImage21Cache",
+    "inputs": {
+      "model": [
+        "1",
+        0
+      ],
+      "device": "auto",
+      "dtype": "default"
+    }
+  },
+  "6": {
+    "class_type": "TextEncodeQwenImage21",
+    "inputs": {
+      "clip": [
+        "2",
+        0
+      ],
+      "images.image_1": [
+        "4",
+        0
+      ],
+      "vae": [
+        "3",
+        0
+      ],
+      "prompt": "从<image1>中提取所有主要的前景动漫人物，只保留人物及其穿戴、手持或连接在身上的服装和饰品，输出带真实透明Alpha通道的PNG。\n完整保留原图中各个人物的位置、相对大小、姿势、表情、遮挡与重叠关系，保持原画的二次元线稿、配色、赛璐璐或插画阴影。保留完整发型、发丝和碎发、呆毛、手指、鞋子、裙摆、褶皱、蕾丝、头饰、花冠、蝴蝶结、细绳、飘带及衣服原有的图案。尤其保留白色、浅色、高光和半透明的衣物，不要将它们误判为背景。\n去除所有文字、字母、数字、标题、Logo、商标、水印、字幕、宣传标语、版权行和底部说明。若文字覆盖人物，仅修复被文字覆盖的局部，延续原有线条和颜色，其余人物细节保持不变。\n去除整张背景、色块、横幅、边框、光斑、背景星光、背景花瓣及其他与人物无关的装饰。人物身体与头发之间、手臂内侧、腿间、发丝和飘带之间的空隙也应透明；保留衣服与饰品上原有的星形或花纹。\n保持原画布构图和长宽比，人物以外区域完全透明。不要只保留其中一人，不要合并人物，不要裁切、移动、放大、重画或新增人物，不要补出原本被另一人物遮住的身体部位。不要输出白底、纯色底或画出来的棋盘格。",
+      "negative_prompt": "",
+      "resolution": 1024
+    }
+  },
+  "7": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": [
+        "5",
+        0
+      ],
+      "positive": [
+        "6",
+        0
+      ],
+      "negative": [
+        "6",
+        1
+      ],
+      "latent_image": [
+        "6",
+        2
+      ],
+      "seed": 42,
+      "steps": 25,
+      "cfg": 1,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1
+    }
+  },
+  "8": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "7",
+        0
+      ],
+      "vae": [
+        "3",
+        0
+      ]
+    }
+  },
+  "9": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "8",
+        0
+      ],
+      "filename_prefix": "Qwen21_Anime/generated"
+    }
+  },
+  "10": {
+    "class_type": "SplitImageWithAlpha",
+    "inputs": {
+      "image": [
+        "8",
+        0
+      ]
+    }
+  },
+  "11": {
+    "class_type": "JoinImageWithAlpha",
+    "inputs": {
+      "image": [
+        "4",
+        0
+      ],
+      "alpha": [
+        "10",
+        1
+      ]
+    }
+  },
+  "12": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "11",
+        0
+      ],
+      "filename_prefix": "Qwen21_Anime/original_pixels"
+    }
+  },
+  "13": {
+    "class_type": "InvertMask",
+    "inputs": {
+      "mask": [
+        "10",
+        1
+      ]
+    }
+  },
+  "14": {
+    "class_type": "MaskToImage",
+    "inputs": {
+      "mask": [
+        "13",
+        0
+      ]
+    }
+  },
+  "15": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "14",
+        0
+      ],
+      "filename_prefix": "Qwen21_Anime/foreground_mask"
+    }
+  }
+}

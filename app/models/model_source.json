@@ -1,0 +1,9 @@
+{
+  "name": "2x-AnimeSharpV4_RCAN.safetensors",
+  "size": 31053198,
+  "sha256": "6470bb91d6622d6acdff81132c1a8615b961b919ce2b9a01ce993378500cfbe1",
+  "github_digest": null,
+  "source": "https://github.com/Kim2091/Kim2091-Models/releases/tag/2x-AnimeSharpV4",
+  "download": "https://github.com/Kim2091/Kim2091-Models/releases/download/2x-AnimeSharpV4/2x-AnimeSharpV4_RCAN.safetensors",
+  "license": "CC-BY-NC-SA-4.0"
+}
