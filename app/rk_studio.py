@@ -33,6 +33,7 @@ from rk_qt_monitor import MonitorDialog
 from rk_studio_pages import EditPage, UpscalePage, BatchPage, SettingsPage, LibraryPage, button, row
 from rk_prompt_page import PromptPage
 from rk_video_page import VideoPage
+from rk_chat_page import ChatPage
 
 
 def read_data(path, default):
@@ -163,6 +164,8 @@ class StudioWindow(QMainWindow):
         self.register_feature(FeatureSpec('upscale', '超分与对比', '同一张图，比较不同模型的细节表现', lambda _: self.upscaler))
         self.prompts = PromptPage(self)
         self.register_feature(FeatureSpec('prompts', '提示词', '读取原图记录 · Danbooru 标签反推 · 视觉 API 与工作流', lambda _: self.prompts))
+        self.chat = ChatPage(self)
+        self.register_feature(FeatureSpec('chat', '创作助手', 'NovelAI V5 漫画分镜 · 对白翻译 · 人物预设', lambda _: self.chat))
         self.video = VideoPage(self)
         self.register_feature(FeatureSpec('video', '图生视频', 'Wan / MiniMax H3 本地生成 · Grok · Seedance', lambda _: self.video))
         self.register_feature(FeatureSpec('batch', '批处理', '组合重命名、超分和元数据操作', lambda _: self.batch, '批处理'))
@@ -396,7 +399,7 @@ class StudioWindow(QMainWindow):
             'settings': '设置与扩展',
         }.get(spec.key, spec.title)
         nav = MotionButton(text, nav=True)
-        nav.set_glyph(spec.key if spec.key in ('edit', 'upscale', 'batch', 'library', 'settings', 'prompts', 'video') else 'plus')
+        nav.set_glyph(spec.key if spec.key in ('edit', 'upscale', 'batch', 'library', 'settings', 'prompts', 'chat', 'video') else 'plus')
         nav.clicked.connect(lambda checked=False, key=spec.key: self.navigate(key))
         if hasattr(self, 'nav_insert'):
             self.nav_layout.insertWidget(self.nav_insert, nav)
@@ -597,6 +600,7 @@ class StudioWindow(QMainWindow):
             self.editor.caption.setText(f'{Path(path).name}  ·  {image.width()} × {image.height()}  ·  原图保留')
             self._update_now_media(path, image)
             self.video.set_source(path)
+            self.chat.set_source(path)
             self.prompts.set_image(path, auto_read=(getattr(self, 'current_feature', '') == 'prompts'))
             self.notice('图片已就绪，可以选择操作。')
         except Exception as exc:
@@ -1068,6 +1072,7 @@ class StudioWindow(QMainWindow):
             upscale_panel_collapsed=not self.upscaler.inspector.expanded,
         )
         data['prompt_tools'] = self.prompts.settings()
+        data['chat_tools'] = self.chat.settings()
         data['video_tools'] = self.video.settings()
         if self.monitor:
             data['monitor_position'] = [self.monitor.x(), self.monitor.y()]
@@ -1080,6 +1085,8 @@ class StudioWindow(QMainWindow):
             self.stop_task()
             event.ignore()
             return
+        if hasattr(self, 'chat'):
+            self.chat.shutdown()
         self.save_settings()
         for bridge in self.bridges.values():
             bridge.close()

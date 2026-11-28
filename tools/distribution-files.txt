@@ -10,6 +10,7 @@ assets/check.svg
 assets/down.svg
 assets/icons/app.svg
 assets/icons/batch.svg
+assets/icons/chat.svg
 assets/icons/chevron-down.svg
 assets/icons/chevron-left.svg
 assets/icons/chevron-right.svg
@@ -62,6 +63,8 @@ requirements.txt
 rk_app_entry.py
 rk_batch.py
 rk_catalog.py
+rk_chat.py
+rk_chat_page.py
 rk_icons.py
 rk_launcher.py
 rk_media.py
