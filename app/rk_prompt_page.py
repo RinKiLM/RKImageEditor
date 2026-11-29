@@ -309,6 +309,7 @@ class PromptPage(QWidget):
             self.session_keys[self.active_provider] = self.key.text()
             self.session_remember[self.active_provider] = self.remember.isChecked()
         self.active_provider = name
+        self.keys = load_keys()
         value = {**PROVIDERS[name], **self.profiles.get(name, {})}
         self.endpoint.setText(value['url'])
         self.model.setText(value['model'])

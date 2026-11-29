@@ -46,6 +46,9 @@ def diagnostic(folder):
     assert comparison['analysis']['common']==['1girl']
     window.prompts.accept_result({'kind':'prompt_tools','source':str(fixture),'report':comparison})
     QTest.qWait(150);window.grab().save(str(output/'prompt_comparison_preview.png'));result['prompt_comparison']=True
+    assert 'chat' in window.features and len(window.chat.presets)>=3
+    window.navigate('chat');window.chat.set_source(str(fixture))
+    QTest.qWait(200);window.grab().save(str(output/'chat_workspace_preview.png'));result['creative_assistant']=True
     from rk_wan import native_graph
     graph=native_graph({'profile':'5b','width':256,'height':256,'frames':9,'steps':4},'fixture.png')
     assert graph['7']['class_type']=='Wan22ImageToVideoLatent' and 'video' in window.features
