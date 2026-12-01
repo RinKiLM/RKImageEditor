@@ -65,6 +65,8 @@ rk_batch.py
 rk_catalog.py
 rk_chat.py
 rk_chat_page.py
+rk_comic_layout.py
+rk_comic_layout_widgets.py
 rk_icons.py
 rk_launcher.py
 rk_media.py
@@ -74,6 +76,7 @@ rk_minimax_media_worker.py
 rk_minimax_page.py
 rk_minimax_references.py
 rk_monitor.py
+rk_nai_card.py
 rk_paths.py
 rk_pipeline.py
 rk_process.py
