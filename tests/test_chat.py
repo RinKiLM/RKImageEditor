@@ -11,7 +11,11 @@ from unittest.mock import patch
 from _workspace import OUT
 from PIL import Image, PngImagePlugin
 
+import nai_metadata_tool as meta_core
+from rk_nai_card import parse_nai_recipe, write_nai_png
+from rk_prompts import inspect_image
 from rk_chat import (
+    DEFAULT_V5_EXAMPLE,
     build_system_prompt,
     check_tags_vocab,
     default_presets,
@@ -21,6 +25,7 @@ from rk_chat import (
     load_characters,
     load_presets,
     load_session,
+    make_chat_payload,
     new_session,
     save_characters,
     save_presets,
@@ -33,13 +38,19 @@ from rk_chat import (
 
 # 1. Built-in NovelAI V5 presets & character prompt injection
 presets = load_presets()
-assert len(presets) == 3 and presets[0]['id'] == 'nai_v5_comic'
+assert len(presets) == 4 and presets[0]['id'] == 'nai_v5_comic' and presets[1]['id'] == 'nai_v5_single'
 assert 'NovelAI Diffusion V5' in presets[0]['system_prompt']
 assert 'full-bleed comic page' in presets[0]['system_prompt']
 assert '1471 Token' in presets[0]['system_prompt']
 assert 'alternate hairstyle' in presets[0]['system_prompt']
+assert '原创角色（OC）' in presets[0]['system_prompt'] and '不强制全写平假名' in presets[0]['system_prompt']
+assert '出框破格大图' in presets[0]['system_prompt']
+assert '**参数建议**' not in presets[0]['system_prompt'] and '无需在正文中额外输出分辨率' in presets[0]['system_prompt']
 assert 'furigana' in presets[0]['system_prompt']
-assert '平假名' in presets[1]['system_prompt']
+assert '严禁输出' in presets[1]['system_prompt'] and 'Custom' in presets[1]['system_prompt']
+assert '原创角色（OC）' in presets[1]['system_prompt']
+assert '**参数建议**' not in presets[1]['system_prompt'] and '无需在正文中额外输出分辨率' in presets[1]['system_prompt']
+assert '平假名' in presets[2]['system_prompt'] and '不必强制全用平假名' in presets[2]['system_prompt']
 
 custom_presets = save_presets(presets + [{
     'id': 'custom_manga_4koma',
@@ -108,6 +119,40 @@ vocab_res = check_tags_vocab(sample_reply)
 assert '1girl' in vocab_res['matched'] and 'long_hair' in vocab_res['matched']
 assert 'custom_v5_panel_layout' in vocab_res['unmatched']
 
+# 2b. NovelAI V5 recipe parsing (both nai-json and Markdown fallback) & PNG metadata generation
+json_recipe = parse_nai_recipe(DEFAULT_V5_EXAMPLE[1]['content'])
+assert json_recipe is not None and len(json_recipe['characters']) == 2
+assert json_recipe['width'] == 1216 and json_recipe['height'] == 832
+assert json_recipe['characters'][0]['x'] == 0.75 and 'おそいです' in json_recipe['characters'][0]['prompt']
+
+md_only = (
+    '推荐尺寸 832×1216，Steps: 28，Prompt Guidance: 5.5。\n'
+    '### Base Prompt\n```text\nfull-bleed comic page, 2girls, two panels\n```\n'
+    '### Character 1 (Panel 1 top right)\n```text\nPanel 1 right, 1girl, silver hair\n```\n'
+    '### Character 1 UC\n```text\nshort hair\n```\n'
+    '### Character 2 (Panel 2 bottom left)\n```text\nPanel 2 left, 1girl, dark hair\n```\n'
+    '### 全局负面提示词（UC）\n```text\nlowres, white border, furigana\n```'
+)
+md_recipe = parse_nai_recipe(md_only)
+assert md_recipe is not None and len(md_recipe['characters']) == 2
+assert md_recipe['characters'][0]['x'] == 0.75 and md_recipe['characters'][0]['y'] == 0.25
+assert md_recipe['characters'][0]['uc'] == 'short hair'
+assert md_recipe['characters'][1]['x'] == 0.25 and md_recipe['characters'][1]['y'] == 0.75
+
+nai_png_out = OUT / 'generated_nai_v5_card.png'
+built = write_nai_png(json_recipe, destination=nai_png_out, seed=424242)
+assert Path(built['path']).is_file()
+meta_check = meta_core.inspect(nai_png_out)
+assert meta_check['size'] == [1216, 832]
+assert meta_check['png_text']['Software'] == 'NovelAI'
+comment_obj = json.loads(meta_check['png_text']['Comment'])
+assert comment_obj['v4_prompt']['use_coords'] is True
+assert len(comment_obj['v4_prompt']['caption']['char_captions']) == 2
+assert comment_obj['v4_prompt']['caption']['char_captions'][0]['centers'] == [{'x': 0.75, 'y': 0.5}]
+assert 'おそいです' in comment_obj['v4_prompt']['caption']['char_captions'][0]['char_caption']
+inspected = inspect_image(nai_png_out)
+assert inspected['has_prompt'] and len(inspected['records'][0]['characters']) == 2
+
 # 3. Local mock HTTP server for SSE chat/completions, SSE responses, non-SSE JSON, redirect, and cancel
 received_requests = []
 
@@ -160,10 +205,10 @@ class MockHandler(http.server.BaseHTTPRequestHandler):
             self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
             self.end_headers()
             chunks = [
-                {'choices': [{'delta': {'reasoning_content': '规划分镜节奏…'}}]},
-                {'choices': [{'delta': {'content': '```text\n1girl, '}}]},
-                {'choices': [{'delta': {'content': 'comic, multiple_panels\n```'}}]},
-                {'choices': [{'delta': {}, 'finish_reason': 'stop'}], 'usage': {'completion_tokens': 24}},
+                {'provider': 'DeepInfra', 'choices': [{'delta': {'reasoning_content': '规划分镜节奏…'}}]},
+                {'provider': 'DeepInfra', 'choices': [{'delta': {'content': '```text\n1girl, '}}]},
+                {'provider': 'DeepInfra', 'choices': [{'delta': {'content': 'comic, multiple_panels\n```'}}]},
+                {'provider': 'DeepInfra', 'choices': [{'delta': {}, 'finish_reason': 'stop'}], 'usage': {'completion_tokens': 24}},
             ]
             for ch in chunks:
                 self.wfile.write(('data: ' + json.dumps(ch) + '\n\n').encode('utf-8'))
@@ -211,11 +256,57 @@ try:
     )
     assert '1girl, comic, multiple_panels' in res['content']
     assert '规划分镜节奏' in res['reasoning']
+    assert res['provider'] == 'DeepInfra'
     assert res['usage']['completion_tokens'] == 24 and not res['stopped']
     assert len(deltas) >= 3
     # Verify attached image was encoded as JPEG data URL (EXIF/PNG text stripped)
     last_user_content = received_requests[-1][2]['messages'][-1]['content']
     assert isinstance(last_user_content, list) and last_user_content[1]['image_url']['url'].startswith('data:image/jpeg;base64,')
+
+    # 3a-2. OpenRouter provider routing + modular prompt assembly (examples + post_history + character binding)
+    _, routed_payload = make_chat_payload(
+        [{'role': 'user', 'content': '测试分镜：白羽站在雨中'}],
+        {
+            'provider': 'OpenRouter',
+            'url': 'https://openrouter.ai/api/v1',
+            'model': 'deepseek/deepseek-v4.1-flash',
+            'protocol': 'chat',
+            'openrouter_reasoning': 'none',
+            'openrouter_provider_order': 'deepinfra, fireworks',
+            'openrouter_provider_ignore': 'novita',
+            'openrouter_allow_fallbacks': False,
+            'examples': DEFAULT_V5_EXAMPLE,
+            'post_history': '尾注测试提醒',
+            'characters': chars[:1],
+        },
+        system_prompt='系统规则',
+        stream=True,
+    )
+    assert routed_payload['provider'] == {'order': ['deepinfra', 'fireworks'], 'ignore': ['novita'], 'allow_fallbacks': False}
+    assert routed_payload['reasoning'] == {'effort': 'none'}
+    assert routed_payload['messages'][0] == {'role': 'system', 'content': '系统规则'}
+    assert routed_payload['messages'][1]['role'] == 'user' and routed_payload['messages'][2]['role'] == 'assistant'
+    assert '已勾选出场角色预设' in routed_payload['messages'][3]['content']
+    assert 'silver long hair' in routed_payload['messages'][3]['content']
+    assert 'short hair, blue eyes' in routed_payload['messages'][3]['content']
+    assert routed_payload['messages'][-1] == {'role': 'system', 'content': '尾注测试提醒'}
+
+    # 3a-3. DeepSeek thinking automatically lifts low max_output_tokens budget (>= 16384) to prevent truncation
+    _, ds_think_payload = make_chat_payload(
+        [{'role': 'user', 'content': '复杂六格分镜'}],
+        {
+            'provider': 'DeepSeek',
+            'url': 'https://api.deepseek.com',
+            'model': 'deepseek-chat',
+            'protocol': 'chat',
+            'max_output_tokens': 4096,
+            'deepseek_thinking': True,
+        },
+        system_prompt='系统规则',
+        stream=True,
+    )
+    assert ds_think_payload['max_tokens'] >= 16384
+    assert ds_think_payload['thinking'] == {'type': 'enabled'}
 
     # 3b. Streaming responses protocol
     res_resp = stream_chat(
@@ -331,7 +422,34 @@ try:
     assert chat.worker is None
     assert len(chat.session['messages']) == 2
     assert '1girl, comic, multiple_panels' in chat.session['messages'][1]['content']
+    assert chat.session['messages'][1]['provider'] == 'DeepInfra'
+    assert Path(chat.session['messages'][1].get('nai_png', '')).is_file()
     assert 'ui-fixture-secret' not in json.dumps(chat.session)
+    # Verify checked character preset was injected into the outgoing API payload (without polluting saved user text)
+    last_ui_req = received_requests[-1][2]
+    assert 'silver long hair' in last_ui_req['messages'][0]['content']
+    assert '已勾选出场角色预设' in last_ui_req['messages'][-2]['content']
+    assert '已勾选出场角色预设' not in chat.session['messages'][0]['content']
+
+    # Verify collapsible reasoning card: collapsed by default after completion, clickable to expand/collapse
+    QTest.qWait(50)
+    asst_card = chat.chat_layout.itemAt(1).widget()
+    assert not asst_card.reason_frame.isHidden()
+    assert asst_card.reason_body.isHidden()
+    asst_card.reason_toggle.click()
+    assert not asst_card.reason_body.isHidden()
+    asst_card.reason_toggle.click()
+    assert asst_card.reason_body.isHidden()
+
+    # Test Continue generation appends seamlessly to the assistant message
+    chat._continue_message(1)
+    for _ in range(200):
+        QTest.qWait(25)
+        if chat.worker is None:
+            break
+    assert chat.worker is None and len(chat.session['messages']) == 2
+    assert chat.session['messages'][1]['content'].count('multiple_panels') == 2
+    assert Path(chat.session['messages'][1].get('nai_png', '')).is_file()
 
     QTest.qWait(200)
     w.grab().save(str(OUT / 'chat_full_preview.png'))
