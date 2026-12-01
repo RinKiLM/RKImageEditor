@@ -47,7 +47,7 @@
 | **超分与同步对比** | 基于 Spandrel 支持多款本地超分模型（AnimeSharp / Real-ESRGAN / Alchemy 等）及自定义权重；勾选多模型依次运行并自动打开 1×–64× 同步缩放/平移对比窗。 |
 | **批处理与隐私清洗** | 组合执行批量重命名（按日期/文件名排序编号、保留子目录结构）、多模型批量超分与 PNG 元数据清理/声明替换；支持清除 NovelAI Alpha/RGB Stealth 隐藏副本。 |
 | **提示词工作台** | 原始记录（公开文本 / Stealth 隐写 / EXIF / V4 角色词）与反推结果严格分离；支持本地 WD SwinV2 v3 CPU 反推、OpenAI / DeepSeek / OpenRouter / Grok 视觉 API 及多模型差异高亮对比。 |
-| **创作助手（NAI V5 分镜 & 单图）** | 内置「漫画分镜」「单图构图与姿势」「对白多语翻译」「发布文案」独立模式；集成交互式漫画分格画布编辑器（16 套标准模板、自由绘制/刀切/合并、XY-Cut 阅读排号、标准化 `rk_comic_layout_v1` JSON 与 PNG 蓝图导出）；支持勾选出场角色强制注入外观与 UC、自动生成可直接拖入 NovelAI 官网的多角色元数据 PNG 及槽位坐标编辑器、可折叠思考过程（DeepSeek 思考自动抬升 Token 上限防截断）、示范范例/尾注提醒/续写与 OpenRouter 节点路由。 |
+| **创作助手（NAI V5 分镜 & 单图）** | 内置「漫画分镜」「单图构图与姿势」「对白多语翻译」「发布文案」独立模式；集成交互式漫画分格画布编辑器（16 套标准模板、自由绘制/刀切/合并、XY-Cut 阅读排号、标准化 `rk_comic_layout_v1` JSON 与 PNG 蓝图导出）；支持勾选出场角色强制注入外观与 UC、自动生成可直接拖入 NovelAI 官网的多角色元数据 PNG 及槽位坐标编辑器、可折叠思考过程（DeepSeek 思考自动抬升 Token 上限防截断）、示范范例/尾注提醒/续写与 OpenRouter 节点路由；并提供**外部旗舰模型互联**（精简分镜手册、一键「发给外部AI」、裸 JSON / Markdown 粘贴导入及 `.json` 分镜卡直接拖入成图；也可搭配独立开源 Agent Skill [novelai-storyboard-skill](https://github.com/RinKiLM/novelai-storyboard-skill) 使用，将 Agent 生成的分镜 `.json` 直接拖入 RK 微调格子与坐标）。 |
 | **图生视频（持续演进中）** | 集成 Wan 2.2 / MiniMax H3 本地生成模板及 Grok / OpenRouter 异步云端视频接口（支持断点续查、静音预览与系统完整播放）。 |
 | **性能监控** | 底部内置实时 CPU / GPU 指标胶囊，一键呼出可置顶、可折叠的硬件曲线悬浮窗。 |
 
@@ -125,6 +125,8 @@ RKImageEditor/
 
 更多文档：
 - [完整使用说明](docs/RK使用说明.md)
+- [NAI V5 旗舰模型分镜手册（Gem / Project 精简知识卡）](docs/NAI_V5_旗舰模型分镜手册.md)
+- [novelai-storyboard-skill（配套独立 Agent Skill 仓库：对话直出可拖入 NovelAI / RK 的分镜卡）](https://github.com/RinKiLM/novelai-storyboard-skill)
 - [提示词工具说明](docs/提示词工具说明.md)
 - [图生视频说明](docs/图生视频说明.md)
 - [MiniMax H3 使用说明](docs/MiniMax_H3使用说明.md)

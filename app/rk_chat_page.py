@@ -64,15 +64,19 @@ from rk_chat import (
 )
 from rk_comic_layout import (
     LAYOUT_MODES,
+    build_external_ai_packet,
     build_layout_planning_user_prompt,
     default_layout,
     extract_layout_from_text,
+    flagship_handbook_path,
+    load_flagship_handbook,
     standardized_export_dict,
 )
 from rk_comic_layout_widgets import ComicLayoutStudio, LayoutMiniPreview
 from rk_nai_card import (
     DEFAULT_UC,
     normalize_recipe,
+    parse_external_storyboard_reply,
     parse_nai_recipe,
     render_blueprint_image,
     write_nai_png,
@@ -491,6 +495,227 @@ class NaiCardDialog(QDialog):
         self.accept()
 
 
+class ExternalExportDialog(QDialog):
+    """Build and copy a clean prompt packet or flagship handbook for Gemini / ChatGPT / Claude web apps."""
+    def __init__(self, parent, layout, characters, single_mode=False, templates=None, reveal_cb=None):
+        super().__init__(parent)
+        self.setWindowTitle('发给外部旗舰 AI（Gemini / ChatGPT / Claude）')
+        self.resize(740, 580)
+        self._layout_data = layout
+        self._characters = list(characters or [])
+        self._single_mode = bool(single_mode)
+        self._templates = templates
+        self._reveal_cb = reveal_cb
+
+        vl = QVBoxLayout(self)
+        vl.setContentsMargins(16, 14, 16, 14)
+        vl.setSpacing(10)
+
+        tip = label(
+            '推荐工作流：把精简手册上传为 Gemini Gem / Project 常驻文件，日常只复制「当前分格 + 协议」发过去，'
+            '利用旗舰模型联网搜索同人角色并产出提示词，再点顶部「导入分镜卡」一键生成可拖入 NovelAI 官网的 PNG。',
+            'Muted',
+        )
+        tip.setWordWrap(True)
+        vl.addWidget(tip)
+
+        opts = QHBoxLayout()
+        opts.setSpacing(12)
+        self.chk_lock = QCheckBox('锁定当前画布分格（推荐）')
+        self.chk_lock.setChecked(not self._single_mode and bool((layout or {}).get('panels')))
+        self.chk_lock.setEnabled(not self._single_mode)
+        self.chk_handbook = QCheckBox('附带精简手册（首次新对话勾选）')
+        self.chk_handbook.setChecked(False)
+        self.chk_chars = QCheckBox(f'附带已勾选人物预设（{len(self._characters)}）')
+        self.chk_chars.setChecked(bool(self._characters))
+        self.chk_chars.setEnabled(bool(self._characters))
+        for chk in (self.chk_lock, self.chk_handbook, self.chk_chars):
+            chk.toggled.connect(self._rebuild_preview)
+            opts.addWidget(chk)
+        opts.addStretch()
+        vl.addLayout(opts)
+
+        self.story_edit = QLineEdit()
+        self.story_edit.setPlaceholderText('可选：顺手填入同人作品名、角色与本页剧情（也可以复制后再去旗舰模型里打字）')
+        self.story_edit.textChanged.connect(self._rebuild_preview)
+        vl.addWidget(field_block('补充本页剧情 / 需求（可选）', self.story_edit))
+
+        self.preview = QPlainTextEdit()
+        self.preview.setStyleSheet('font-family: "Cascadia Mono", "Consolas", "Microsoft YaHei UI"; font-size: 12px;')
+        vl.addWidget(field_block('将要复制给外部旗舰 AI 的内容（可直接编辑）', self.preview), 1)
+
+        btns = QHBoxLayout()
+        btns.setSpacing(8)
+        btns.addWidget(button('复制精简手册（传 Gem 用）', self._copy_handbook, variant='secondary'))
+        hb_path = flagship_handbook_path()
+        if hb_path is not None and reveal_cb is not None:
+            btns.addWidget(button('定位手册文件', lambda: reveal_cb(str(hb_path)), variant='ghost'))
+        btns.addStretch()
+        btns.addWidget(button('取消', self.reject, variant='ghost'))
+        btns.addWidget(button('复制指令包', self._copy_packet_and_close, primary=True))
+        vl.addLayout(btns)
+
+        self._rebuild_preview()
+
+    def _rebuild_preview(self):
+        packet = build_external_ai_packet(
+            layout=self._layout_data,
+            lock_layout=self.chk_lock.isChecked(),
+            characters=self._characters if self.chk_chars.isChecked() else [],
+            single_mode=self._single_mode,
+            story_text=self.story_edit.text().strip(),
+            include_handbook=self.chk_handbook.isChecked(),
+            templates=self._templates,
+        )
+        self.preview.setPlainText(packet)
+
+    def _copy_handbook(self):
+        QApplication.clipboard().setText(load_flagship_handbook())
+        if hasattr(self.parent(), 'owner'):
+            self.parent().owner.notice('已复制《NAI V5 旗舰模型分镜手册》，可直接粘贴到 Gemini Gem / Project 指令。')
+
+    def _copy_packet_and_close(self):
+        QApplication.clipboard().setText(self.preview.toPlainText())
+        self.accept()
+
+
+class ImportExternalReplyDialog(QDialog):
+    """Paste or drop a .json/.md flagship LLM reply to simultaneously sync comic layout and generate a draggable NAI storyboard card PNG."""
+    def __init__(self, parent, templates=None, fallback_canvas=None, active_layout=None):
+        super().__init__(parent)
+        self.setWindowTitle('导入外部 AI 回复 / JSON 分镜卡 → 一键生成 PNG')
+        self.resize(740, 560)
+        self.setAcceptDrops(True)
+        self._templates = templates
+        self._fallback_canvas = fallback_canvas
+        self._active_layout = active_layout
+        self._parsed = {'layout': None, 'recipe': None, 'effective_layout': active_layout, 'summary': ''}
+
+        vl = QVBoxLayout(self)
+        vl.setContentsMargins(16, 14, 16, 14)
+        vl.setSpacing(10)
+
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        top.addWidget(button('打开 JSON 文件', self._open_file, variant='secondary'))
+        top.addWidget(button('从剪贴板粘贴', self._paste_clipboard, variant='ghost'))
+        top.addWidget(button('清空', lambda: self.reply_edit.clear(), variant='ghost'))
+        top.addStretch()
+        vl.addLayout(top)
+
+        self.detect_lbl = label('可直接拖入 .json / .md 文件，或粘贴裸 JSON / 完整回复，自动识别分格布局与 NAI 配方。', 'Muted')
+        self.detect_lbl.setWordWrap(True)
+        vl.addWidget(self.detect_lbl)
+
+        self.reply_edit = QPlainTextEdit()
+        self.reply_edit.setPlaceholderText(
+            '支持直接拖入 .json 分镜卡文件，或粘贴外部旗舰模型回复（兼容裸 JSON、rk_storyboard_card_v1、rk-comic-layout、nai-json 与 Markdown 代码块）…'
+        )
+        self.reply_edit.textChanged.connect(self._on_text_changed)
+        vl.addWidget(self.reply_edit, 1)
+
+        opts = QHBoxLayout()
+        opts.setSpacing(12)
+        self.chk_apply_layout = QCheckBox('同步分格到画布')
+        self.chk_apply_layout.setChecked(True)
+        self.chk_make_png = QCheckBox('生成可拖拽 NAI 分镜卡 PNG')
+        self.chk_make_png.setChecked(True)
+        self.chk_save_session = QCheckBox('写入当前会话（便于微调槽位/坐标）')
+        self.chk_save_session.setChecked(True)
+        opts.addWidget(self.chk_apply_layout)
+        opts.addWidget(self.chk_make_png)
+        opts.addWidget(self.chk_save_session)
+        opts.addStretch()
+        vl.addLayout(opts)
+
+        btns = QHBoxLayout()
+        btns.addStretch()
+        btns.addWidget(button('取消', self.reject, variant='ghost'))
+        self.ok_btn = button('一键生成分镜卡', self._accept, primary=True)
+        btns.addWidget(self.ok_btn)
+        vl.addLayout(btns)
+
+    def _open_file(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            '打开分镜卡 JSON / Markdown 文件',
+            '',
+            '分镜卡文件 (*.json *.md *.txt);;所有文件 (*.*)',
+        )
+        if path:
+            self._load_file(path)
+
+    def _load_file(self, path):
+        try:
+            text = Path(path).read_text(encoding='utf-8-sig')
+        except OSError as exc:
+            QMessageBox.warning(self, 'RK · 读取失败', str(exc))
+            return
+        self.reply_edit.setPlainText(text)
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            for url in event.mimeData().urls():
+                if url.isLocalFile() and Path(url.toLocalFile()).suffix.lower() in ('.json', '.md', '.txt'):
+                    event.acceptProposedAction()
+                    return
+        super().dragEnterEvent(event)
+
+    def dropEvent(self, event):
+        if event.mimeData().hasUrls():
+            for url in event.mimeData().urls():
+                if url.isLocalFile() and Path(url.toLocalFile()).suffix.lower() in ('.json', '.md', '.txt'):
+                    self._load_file(url.toLocalFile())
+                    event.acceptProposedAction()
+                    return
+        super().dropEvent(event)
+
+    def _paste_clipboard(self):
+        text = QApplication.clipboard().text()
+        if text:
+            self.reply_edit.setPlainText(text)
+
+    def _on_text_changed(self):
+        raw = self.reply_edit.toPlainText().strip()
+        if not raw:
+            self._parsed = {'layout': None, 'recipe': None, 'effective_layout': self._active_layout, 'summary': ''}
+            self.detect_lbl.setStyleSheet('color: #a7a7a7; font-size: 12px;')
+            self.detect_lbl.setText('粘贴 Gemini / ChatGPT / Claude 的完整回复后，将自动识别分格布局与 NAI 角色配方。')
+            return
+        self._parsed = parse_external_storyboard_reply(
+            raw,
+            templates=self._templates,
+            fallback_canvas=self._fallback_canvas,
+            active_layout=self._active_layout,
+        )
+        has_layout = self._parsed['layout'] is not None
+        has_recipe = self._parsed['recipe'] is not None
+        self.chk_apply_layout.setEnabled(has_layout)
+        self.chk_apply_layout.setChecked(has_layout)
+        self.chk_make_png.setEnabled(has_recipe)
+        self.chk_make_png.setChecked(has_recipe)
+        if has_layout or has_recipe:
+            self.detect_lbl.setStyleSheet('color: #1ed760; font-size: 12px; font-weight: 600;')
+            self.detect_lbl.setText('已识别：' + self._parsed['summary'])
+        else:
+            self.detect_lbl.setStyleSheet('color: #f0b84c; font-size: 12px;')
+            self.detect_lbl.setText(self._parsed['summary'])
+
+    def _accept(self):
+        if self._parsed['layout'] is None and self._parsed['recipe'] is None:
+            QMessageBox.warning(self, 'RK · 未识别到有效数据', '请粘贴包含 rk-comic-layout、nai-json 或 Base/Character 提示词代码块的回复。')
+            return
+        self.accept()
+
+    def options(self):
+        return {
+            'text': self.reply_edit.toPlainText().strip(),
+            'apply_layout': self.chk_apply_layout.isChecked(),
+            'create_png': self.chk_make_png.isChecked(),
+            'save_to_session': self.chk_save_session.isChecked(),
+        }
+
+
 class MessageCard(QFrame):
     """Single conversation bubble with quick copy, NAI tag tools, collapsible reasoning, edit, regenerate, and delete."""
     def __init__(self, msg, index, callbacks, streaming=False):
@@ -670,6 +895,7 @@ class ChatPage(QWidget):
     """Creative Assistant tab with independent streaming thread, V5 presets, and character cards."""
     def __init__(self, owner):
         super().__init__()
+        self.setAcceptDrops(True)
         self.owner = owner
         self.config = dict(owner.settings.get('chat_tools', {}))
         self.source_image = ''
@@ -727,6 +953,12 @@ class ChatPage(QWidget):
         self.mode_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.mode_box.currentIndexChanged.connect(self._on_mode_changed)
         bar2.addWidget(self.mode_box, 1)
+        self.btn_export_external = button('发给外部AI', self.open_external_export_dialog, variant='ghost')
+        self.btn_export_external.setToolTip('一键复制精简手册或当前分格指令包，粘贴给 Gemini / ChatGPT / Claude 等旗舰模型')
+        self.btn_import_external = button('导入分镜卡', self.open_external_import_dialog, variant='secondary')
+        self.btn_import_external.setToolTip('粘贴外部旗舰 AI 的完整回复，一键同步分格画布并生成可拖入 NovelAI 官网的元数据 PNG')
+        bar2.addWidget(self.btn_export_external)
+        bar2.addWidget(self.btn_import_external)
         vl.addLayout(bar2)
 
         self.workspace_tabs = QTabWidget()
@@ -1513,6 +1745,132 @@ class ChatPage(QWidget):
             self.workspace_tabs.setCurrentWidget(self.layout_studio)
         self.owner.notice(f'已应用分格到画布：{parsed["name"]}（{parsed["panel_count"]} 格）')
         return True
+
+    def open_external_export_dialog(self):
+        is_single = self.current_preset().get('id') == 'nai_v5_single'
+        dlg = ExternalExportDialog(
+            self,
+            layout=self.layout_studio.layout_data(),
+            characters=self.selected_characters(),
+            single_mode=is_single,
+            templates=self.layout_studio.all_templates(),
+            reveal_cb=self._reveal_png,
+        )
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self.owner.notice('已复制发往外部旗舰 AI 的分格指令包，可直接粘贴到 Gemini / ChatGPT / Claude。')
+
+    def open_external_import_dialog(self):
+        dlg = ImportExternalReplyDialog(
+            self,
+            templates=self.layout_studio.all_templates(),
+            fallback_canvas=self.layout_studio.layout_data()['canvas'],
+            active_layout=self._active_comic_layout_for_card(),
+        )
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            opt = dlg.options()
+            self.import_external_storyboard(
+                opt['text'],
+                apply_layout=opt['apply_layout'],
+                create_png=opt['create_png'],
+                save_to_session=opt['save_to_session'],
+            )
+
+    def import_external_storyboard_file(self, file_path):
+        """Read a dropped or chosen .json/.md storyboard card file and import it immediately."""
+        path = Path(file_path)
+        try:
+            raw_text = path.read_text(encoding='utf-8-sig')
+        except OSError as exc:
+            self.owner.notice('读取分镜卡文件失败：' + str(exc), True)
+            return None
+        return self.import_external_storyboard(
+            raw_text,
+            apply_layout=True,
+            create_png=True,
+            save_to_session=True,
+            source_label=f'外部导入 · {path.name}',
+        )
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            for url in event.mimeData().urls():
+                if url.isLocalFile() and Path(url.toLocalFile()).suffix.lower() in ('.json', '.md', '.txt'):
+                    event.acceptProposedAction()
+                    return
+        super().dragEnterEvent(event)
+
+    def dropEvent(self, event):
+        if event.mimeData().hasUrls():
+            for url in event.mimeData().urls():
+                if url.isLocalFile() and Path(url.toLocalFile()).suffix.lower() in ('.json', '.md', '.txt'):
+                    self.import_external_storyboard_file(url.toLocalFile())
+                    event.acceptProposedAction()
+                    return
+        super().dropEvent(event)
+
+    def import_external_storyboard(self, raw_text, apply_layout=True, create_png=True, save_to_session=True, source_label='外部旗舰 AI 导入'):
+        """Parse an external flagship LLM reply into canvas layout + draggable NovelAI V5 storyboard card PNG."""
+        parsed = parse_external_storyboard_reply(
+            raw_text,
+            templates=self.layout_studio.all_templates(),
+            fallback_canvas=self.layout_studio.layout_data()['canvas'],
+            active_layout=self._active_comic_layout_for_card(),
+        )
+        if parsed['layout'] is None and parsed['recipe'] is None:
+            self.owner.notice('未识别到可解析的分格布局或 NAI 提示词配方。', True)
+            return None
+
+        applied_layout = None
+        if apply_layout and parsed['layout'] is not None:
+            self.layout_studio.set_layout_data(parsed['layout'], record_undo=True)
+            applied_layout = self.layout_studio.layout_data()
+            if hasattr(self, 'session'):
+                self.session['comic_layout'] = applied_layout
+                save_session(self.session)
+            self._update_layout_banner()
+
+        effective_layout = applied_layout or parsed['effective_layout']
+        created_card = None
+        if create_png and parsed['recipe'] is not None:
+            try:
+                created_card = write_nai_png(parsed['recipe'], layout=effective_layout)
+            except Exception as exc:
+                self.owner.notice('生成 NAI 分镜卡 PNG 失败：' + str(exc), True)
+                return None
+
+        if save_to_session and hasattr(self, 'session'):
+            msg = {
+                'id': 'msg_' + uuid.uuid4().hex[:8],
+                'role': 'assistant',
+                'content': str(raw_text).strip(),
+                'model': source_label,
+                'created_at': time.time(),
+            }
+            if created_card is not None:
+                msg['nai_png'] = created_card['path']
+                msg['nai_summary'] = self._format_nai_summary(created_card['recipe'])
+            if not self.session.get('messages') and self.session.get('title') in ('新创作会话', '未命名会话'):
+                title_hint = (applied_layout or {}).get('name') or '外部 AI 分镜卡'
+                self.session['title'] = ('导入：' + title_hint)[:18]
+            self.session.setdefault('messages', []).append(msg)
+            self.session = save_session(self.session)
+            self._refresh_session_box()
+            self._render_messages()
+            self.workspace_tabs.setCurrentIndex(0)
+        elif applied_layout is not None:
+            self.workspace_tabs.setCurrentWidget(self.layout_studio)
+
+        summary_bits = []
+        if applied_layout is not None:
+            summary_bits.append(f'分格已同步（{applied_layout["panel_count"]} 格）')
+        if created_card is not None:
+            summary_bits.append('已生成可拖拽 NAI 分镜卡 PNG')
+        self.owner.notice('外部 AI 分镜卡导入完成：' + '，'.join(summary_bits))
+        return {
+            'layout': applied_layout,
+            'card': created_card,
+            'parsed': parsed,
+        }
 
     def plan_layout_with_ai(self, story_text, preferred_count=0):
         if self.worker is not None and self.worker.isRunning():

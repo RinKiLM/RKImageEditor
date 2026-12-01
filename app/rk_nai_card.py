@@ -14,6 +14,8 @@ import nai_metadata_tool as meta_core
 import rk_paths
 from rk_prompts import inspect_image
 
+STORYBOARD_CARD_SCHEMA = 'rk_storyboard_card_v1'
+
 DEFAULT_UC = (
     'lowres, bad anatomy, bad hands, extra digits, fused fingers, blurry, white border, '
     'thick border, outer margin, page margin, framing, letterboxed, wide gutters, '
@@ -143,8 +145,14 @@ def normalize_recipe(data, layout=None):
     """Validate and normalize a NovelAI V4/V5 prompt recipe dict."""
     if not isinstance(data, dict):
         raise ValueError('NAI 提示词数据必须是对象。')
-    base = _clean_prompt(data.get('base_prompt') or data.get('prompt') or '')
-    uc = _clean_prompt(data.get('uc') or data.get('negative_prompt') or '')
+    base = _clean_prompt(data.get('base_prompt') or data.get('prompt') or data.get('base_caption') or '')
+    uc = _clean_prompt(
+        data.get('uc')
+        or data.get('negative_prompt')
+        or data.get('undesired')
+        or data.get('undesired_content')
+        or ''
+    )
     default_w = int((layout or {}).get('canvas', {}).get('width', 832)) if isinstance(layout, dict) else 832
     default_h = int((layout or {}).get('canvas', {}).get('height', 1216)) if isinstance(layout, dict) else 1216
     width = _clamp_dim(data.get('width', default_w), default_w)
@@ -154,10 +162,10 @@ def normalize_recipe(data, layout=None):
     except (TypeError, ValueError):
         steps = 28
     try:
-        scale = round(max(1.0, min(15.0, float(data.get('scale', 5.5)))), 2)
+        scale = round(max(1.0, min(15.0, float(data.get('scale', data.get('guidance', data.get('cfg', 5.5)))))), 2)
     except (TypeError, ValueError):
         scale = 5.5
-    raw_chars = data.get('characters') or []
+    raw_chars = data.get('characters') or data.get('character_prompts') or data.get('char_prompts') or []
     if not isinstance(raw_chars, list):
         raw_chars = []
     characters = []
@@ -172,18 +180,29 @@ def normalize_recipe(data, layout=None):
             continue
         if not isinstance(ch, dict):
             continue
-        prompt = _clean_prompt(ch.get('prompt') or ch.get('char_caption') or '')
+        prompt = _clean_prompt(ch.get('prompt') or ch.get('char_caption') or ch.get('positive') or '')
         if not prompt:
             continue
         label = str(ch.get('label') or ch.get('name') or f'Character {idx + 1}').strip()
-        ch_uc = _clean_prompt(ch.get('uc') or ch.get('negative_prompt') or '')
-        if 'x' in ch and 'y' in ch:
+        ch_uc = _clean_prompt(ch.get('uc') or ch.get('negative_prompt') or ch.get('undesired') or '')
+        if 'x' in ch and 'y' in ch and ch['x'] is not None and ch['y'] is not None:
             x, y = _clamp_coord(ch['x']), _clamp_coord(ch['y'])
         elif isinstance(ch.get('centers'), list) and ch['centers'] and isinstance(ch['centers'][0], dict):
             x = _clamp_coord(ch['centers'][0].get('x', 0.5))
             y = _clamp_coord(ch['centers'][0].get('y', 0.5))
+        elif isinstance(ch.get('center'), dict) and 'x' in ch['center'] and 'y' in ch['center']:
+            x = _clamp_coord(ch['center'].get('x', 0.5))
+            y = _clamp_coord(ch['center'].get('y', 0.5))
         else:
-            x, y = _infer_coords(label + ' ' + prompt, idx, total, layout=layout)
+            extra_hint = ' '.join(
+                str(v) for v in (
+                    f'Panel {ch["panel"]}' if ch.get('panel') else '',
+                    ch.get('anchor') or ch.get('nai_anchor') or '',
+                    label,
+                    prompt,
+                ) if v
+            )
+            x, y = _infer_coords(extra_hint, idx, total, layout=layout)
         characters.append({'label': label, 'prompt': prompt, 'uc': ch_uc, 'x': x, 'y': y})
     use_coords = bool(data.get('use_coords', bool(characters)))
     sampler = str(data.get('sampler') or 'k_euler_ancestral').strip() or 'k_euler_ancestral'
@@ -202,53 +221,99 @@ def normalize_recipe(data, layout=None):
     }
 
 
-def _parse_json_recipe(text, layout=None):
-    # Prefer ```nai-json blocks, then fall back to any ```json block that looks like a NAI recipe.
+def _strip_trailing_commas(text):
+    return re.sub(r',\s*([}\]])', r'\1', str(text or '').strip())
+
+
+def _iter_recipe_json_candidates(text):
+    """Yield parsed JSON dicts from fenced blocks (preferring nai-json) and bare JSON objects."""
+    src = str(text or '')
+    if not src.strip():
+        return
     patterns = [
         r'```nai-json\s*\n(.*?)```',
+        r'```rk-storyboard-card\s*\n(.*?)```',
         r'```json\s*\n(.*?)```',
+        r'```\s*\n(.*?)```',
     ]
     for pat in patterns:
-        for match in re.finditer(pat, str(text or ''), re.S | re.I):
-            raw = match.group(1).strip()
+        for match in re.finditer(pat, src, re.S | re.I):
+            raw = _strip_trailing_commas(match.group(1))
             try:
                 obj = json.loads(raw)
+                if isinstance(obj, dict):
+                    yield obj
             except ValueError:
                 continue
-            if not isinstance(obj, dict):
+
+    # Bare JSON fallback (crucial when users click 'Copy' on a code block or drop a .json file!)
+    cleaned = _strip_trailing_commas(src)
+    decoder = json.JSONDecoder()
+    pos = 0
+    n = len(cleaned)
+    while pos < n:
+        brace = cleaned.find('{', pos)
+        if brace < 0:
+            break
+        try:
+            obj, end = decoder.raw_decode(cleaned, brace)
+            if isinstance(obj, dict):
+                yield obj
+            pos = max(end, brace + 1)
+        except ValueError:
+            pos = brace + 1
+
+
+def _coerce_recipe_obj(obj, layout=None):
+    """Extract a normalized NAI recipe from a raw JSON dict (supports nai-json, rk_storyboard_card_v1, and v4_prompt)."""
+    if not isinstance(obj, dict):
+        return None
+    # Unwrap unified rk_storyboard_card_v1: {"schema": "rk_storyboard_card_v1", "layout": {...}, "nai": {...}}
+    for wrapper_key in ('nai', 'recipe', 'nai_json', 'nai_card'):
+        if isinstance(obj.get(wrapper_key), dict):
+            nested = _coerce_recipe_obj(obj[wrapper_key], layout=layout)
+            if nested is not None:
+                return nested
+    # Skip pure rk_comic_layout_v1 objects that contain no prompt/character recipe fields
+    recipe_keys = ('base_prompt', 'prompt', 'base_caption', 'characters', 'character_prompts', 'char_prompts', 'v4_prompt')
+    if not any(k in obj for k in recipe_keys):
+        return None
+    if 'v4_prompt' in obj and isinstance(obj['v4_prompt'], dict):
+        cap = obj['v4_prompt'].get('caption') or {}
+        neg_cap = (obj.get('v4_negative_prompt') or {}).get('caption') or {}
+        neg_chars = neg_cap.get('char_captions') or []
+        chars = []
+        for i, c in enumerate(cap.get('char_captions') or []):
+            if not isinstance(c, dict):
                 continue
-            # Never confuse rk_comic_layout_v1 geometry blocks with NAI prompt recipes
-            if obj.get('schema') == 'rk_comic_layout_v1':
-                continue
-            if any(k in obj for k in ('base_prompt', 'prompt', 'characters', 'v4_prompt')):
-                if 'v4_prompt' in obj and isinstance(obj['v4_prompt'], dict):
-                    cap = obj['v4_prompt'].get('caption') or {}
-                    neg_cap = (obj.get('v4_negative_prompt') or {}).get('caption') or {}
-                    neg_chars = neg_cap.get('char_captions') or []
-                    chars = []
-                    for i, c in enumerate(cap.get('char_captions') or []):
-                        if not isinstance(c, dict):
-                            continue
-                        n_uc = neg_chars[i].get('char_caption', '') if i < len(neg_chars) and isinstance(neg_chars[i], dict) else ''
-                        chars.append({
-                            'label': f'Character {i + 1}',
-                            'prompt': c.get('char_caption', ''),
-                            'uc': n_uc,
-                            'centers': c.get('centers', []),
-                        })
-                    obj = {
-                        'base_prompt': obj.get('prompt') or cap.get('base_caption', ''),
-                        'uc': obj.get('uc') or neg_cap.get('base_caption', ''),
-                        'width': obj.get('width', 832),
-                        'height': obj.get('height', 1216),
-                        'steps': obj.get('steps', 28),
-                        'scale': obj.get('scale', 5.5),
-                        'use_coords': obj['v4_prompt'].get('use_coords', True),
-                        'characters': chars,
-                    }
-                recipe = normalize_recipe(obj, layout=layout)
-                if recipe['base_prompt'] or recipe['characters']:
-                    return recipe
+            n_uc = neg_chars[i].get('char_caption', '') if i < len(neg_chars) and isinstance(neg_chars[i], dict) else ''
+            chars.append({
+                'label': f'Character {i + 1}',
+                'prompt': c.get('char_caption', ''),
+                'uc': n_uc,
+                'centers': c.get('centers', []),
+            })
+        obj = {
+            'base_prompt': obj.get('prompt') or cap.get('base_caption', ''),
+            'uc': obj.get('uc') or neg_cap.get('base_caption', ''),
+            'width': obj.get('width', 832),
+            'height': obj.get('height', 1216),
+            'steps': obj.get('steps', 28),
+            'scale': obj.get('scale', 5.5),
+            'use_coords': obj['v4_prompt'].get('use_coords', True),
+            'characters': chars,
+        }
+    recipe = normalize_recipe(obj, layout=layout)
+    if recipe['base_prompt'] or recipe['characters']:
+        return recipe
+    return None
+
+
+def _parse_json_recipe(text, layout=None):
+    for obj in _iter_recipe_json_candidates(text):
+        recipe = _coerce_recipe_obj(obj, layout=layout)
+        if recipe is not None:
+            return recipe
     return None
 
 
@@ -540,3 +605,47 @@ def write_nai_png(recipe, destination=None, seed=None, layout=None):
         'metadata': metadata,
         'verified': True,
     }
+
+
+def parse_external_storyboard_reply(text, templates=None, fallback_canvas=None, active_layout=None):
+    """Parse an external flagship LLM reply into standardized comic layout + NovelAI V5 storyboard card recipe."""
+    from rk_comic_layout import extract_layout_from_text
+
+    parsed_layout = extract_layout_from_text(text, templates=templates, fallback_canvas=fallback_canvas)
+    effective_layout = parsed_layout if parsed_layout is not None else active_layout
+    parsed_recipe = parse_nai_recipe(text, layout=effective_layout)
+
+    parts = []
+    if parsed_layout is not None:
+        parts.append(f'分格布局：{parsed_layout["name"]}（{parsed_layout["panel_count"]} 格）')
+    if parsed_recipe is not None:
+        parts.append(
+            f'NAI 配方：{parsed_recipe["width"]}×{parsed_recipe["height"]} · '
+            f'{len(parsed_recipe["characters"])} 个角色槽'
+        )
+    summary = '  |  '.join(parts) if parts else '未检测到可解析的 rk-comic-layout 或 nai-json / 提示词代码块'
+    return {
+        'layout': parsed_layout,
+        'recipe': parsed_recipe,
+        'effective_layout': effective_layout,
+        'summary': summary,
+    }
+
+
+def parse_external_storyboard_file(file_path, templates=None, fallback_canvas=None, active_layout=None):
+    """Read a .json / .md / .txt storyboard card file and parse its layout and NAI recipe."""
+    path = Path(file_path)
+    if not path.is_file():
+        raise FileNotFoundError(f'未找到分镜卡文件：{path}')
+    raw = path.read_text(encoding='utf-8-sig')
+    parsed = parse_external_storyboard_reply(
+        raw,
+        templates=templates,
+        fallback_canvas=fallback_canvas,
+        active_layout=active_layout,
+    )
+    parsed['source_path'] = str(path)
+    parsed['raw_text'] = raw
+    return parsed
+
+

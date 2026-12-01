@@ -1,6 +1,7 @@
 MiniMax_H3_二采_API工作流.json
 MiniMax_H3使用说明.md
 MiniMax_H3部署清单.json
+NAI_V5_旗舰模型分镜手册.md
 RK使用说明.md
 Wan2.2_5B_API工作流.json
 Wan2.2_5B_官方界面工作流.json

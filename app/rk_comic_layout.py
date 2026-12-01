@@ -1053,46 +1053,67 @@ def _strip_json_comments(text):
     return re.sub(r',\s*([}\]])', r'\1', text.strip())
 
 
+def _iter_json_objects(raw_text):
+    """Yield parsed JSON dict objects from fenced code blocks and/or bare JSON payloads."""
+    text = str(raw_text or '')
+    if not text.strip():
+        return
+    blocks = []
+    for match in re.finditer(r'```([a-zA-Z0-9_-]*)\s*\n(.*?)```', text, re.S):
+        lang = match.group(1).strip().lower()
+        body = match.group(2).strip()
+        if not body:
+            continue
+        priority = 2 if lang in ('rk-comic-layout', 'rk_comic_layout', 'comic-layout', 'rk-storyboard-card') else (1 if lang in ('json', '') else 0)
+        blocks.append((priority, body))
+    blocks.sort(key=lambda item: item[0], reverse=True)
+    for _, body in blocks:
+        try:
+            obj = json.loads(_strip_json_comments(body))
+            if isinstance(obj, dict):
+                yield obj
+        except ValueError:
+            pass
+
+    # Also scan bare/un-fenced JSON objects (e.g. copied via UI 'Copy' button or loaded from a .json file).
+    cleaned = _strip_json_comments(text)
+    decoder = json.JSONDecoder()
+    pos = 0
+    n = len(cleaned)
+    while pos < n:
+        brace = cleaned.find('{', pos)
+        if brace < 0:
+            break
+        try:
+            obj, end = decoder.raw_decode(cleaned, brace)
+            if isinstance(obj, dict):
+                yield obj
+            pos = max(end, brace + 1)
+        except ValueError:
+            pos = brace + 1
+
+
 def extract_layout_from_text(text, templates=None, fallback_canvas=None):
-    """Parse and normalize a standardized rk_comic_layout_v1 JSON block from an AI response.
+    """Parse and normalize a standardized rk_comic_layout_v1 or rk_storyboard_card_v1 JSON block.
 
     Returns normalized layout dict, or None if no valid layout JSON block is present.
     """
     raw_text = str(text or '')
     if not raw_text.strip():
         return None
-    blocks = []
-    for match in re.finditer(r'```([a-zA-Z0-9_-]*)\s*\n(.*?)```', raw_text, re.S):
-        lang = match.group(1).strip().lower()
-        body = match.group(2).strip()
-        if not body:
-            continue
-        priority = 2 if lang in ('rk-comic-layout', 'rk_comic_layout', 'comic-layout') else (1 if lang in ('json', '') else 0)
-        blocks.append((priority, body))
-    # Sort highest priority first; within same priority prefer later blocks (final answer).
-    blocks.sort(key=lambda item: item[0], reverse=True)
-
-    candidates = [b for _, b in blocks]
-    # Also support bare JSON replies without code fences.
-    stripped = raw_text.strip()
-    if stripped.startswith('{') and stripped.endswith('}'):
-        candidates.append(stripped)
-
-    for body in candidates:
-        try:
-            obj = json.loads(_strip_json_comments(body))
-        except ValueError:
-            continue
-        if not isinstance(obj, dict):
-            continue
+    for obj in _iter_json_objects(raw_text):
+        # Support unified rk_storyboard_card_v1 wrapper: {"schema": "rk_storyboard_card_v1", "layout": {...}, "nai": {...}}
+        target = obj
+        if isinstance(obj.get('layout'), dict):
+            target = obj['layout']
         is_layout = (
-            obj.get('schema') == SCHEMA_VERSION
-            or isinstance(obj.get('panels'), list)
-            or (isinstance(obj.get('template_id'), str) and find_template(obj.get('template_id'), templates=templates) is not None)
+            target.get('schema') == SCHEMA_VERSION
+            or isinstance(target.get('panels'), list)
+            or (isinstance(target.get('template_id'), str) and find_template(target.get('template_id'), templates=templates) is not None)
         )
         if not is_layout:
             continue
-        normalized = normalize_layout(obj, templates=templates, fallback_canvas=fallback_canvas)
+        normalized = normalize_layout(target, templates=templates, fallback_canvas=fallback_canvas)
         if normalized['panels'] or normalized['template_id'] == 'blank_canvas':
             return normalized
     return None
@@ -1153,3 +1174,130 @@ def export_layout_png(layout, output_path, show_labels=True, show_anchors=False,
     img = render_layout_image(layout, show_labels=show_labels, show_anchors=show_anchors, dark_theme=dark_theme)
     img.save(path, format='PNG')
     return path
+
+
+# ---- External Flagship LLM Bridge (Gemini / ChatGPT / Claude) ----
+
+HANDBOOK_FILENAME = 'NAI_V5_旗舰模型分镜手册.md'
+
+_FALLBACK_HANDBOOK = (
+    '# NovelAI V5 漫画分镜与单图构图手册（旗舰模型精简版）\n\n'
+    '- 二创同人请先联网核实角色标准 Danbooru 标签、默认外观与口癖；仅二创换发型时使用 `alternate hairstyle`，OC 或默认发型禁止添加。\n'
+    '- 漫画模式：未锁定分格时先自主构思演出节奏（按需使用大小格反差、特写条或适度出框破格，非刚需），再按 `rk-comic-layout` 输出分格 JSON。\n'
+    '- 两层架构：Base Prompt 控在 ~150 Token 内定蓝图，Character Prompts 一格一人按景别瘦身并标明 0.05–0.95 Custom 坐标；日语对白自然流畅、仅避繁难密集汉字；无需输出画幅/Steps/CFG 参数建议。\n'
+    '- 末尾必须附带完整可解析的 ` ```nai-json ` 代码块（含 `base_prompt`, `uc`, `width`, `height`, `steps`, `scale`, `characters`）供 RK 图像编辑器一键生成可拖入 NovelAI 官网的分镜卡 PNG。'
+)
+
+
+def flagship_handbook_path():
+    candidates = [
+        rk_paths.BASE / HANDBOOK_FILENAME,
+        rk_paths.BASE.parent / 'docs' / HANDBOOK_FILENAME,
+        Path(__file__).resolve().parents[1] / 'docs' / HANDBOOK_FILENAME,
+    ]
+    for path in candidates:
+        if path.is_file():
+            return path
+    return None
+
+
+def load_flagship_handbook():
+    path = flagship_handbook_path()
+    if path is not None:
+        try:
+            text = path.read_text(encoding='utf-8-sig').strip()
+            if text:
+                return text
+        except OSError:
+            pass
+    return _FALLBACK_HANDBOOK
+
+
+def build_external_ai_packet(
+    layout=None,
+    lock_layout=True,
+    characters=None,
+    single_mode=False,
+    story_text='',
+    include_handbook=False,
+    templates=None,
+):
+    """Build a crisp prompt packet ready to paste into Gemini / ChatGPT / Claude web apps."""
+    sections = []
+    if include_handbook:
+        sections.append(load_flagship_handbook())
+        sections.append('---')
+
+    norm = normalize_layout(layout, templates=templates) if layout else default_layout()
+    active_chars = [c for c in (characters or []) if isinstance(c, dict) and str(c.get('name', '')).strip()]
+
+    if single_mode:
+        sections.append(
+            '【模式：NovelAI V5 单图构图 & 姿势提示词（不要漫画分格）】\n'
+            '请按单图模式创作：严禁输出漫画分格/沟槽词及 `rk-comic-layout`；'
+            '如涉及二创角色请先联网核实标准标签与默认外观（非二创改发型勿写 `alternate hairstyle`）；'
+            '无需输出分辨率/Steps/CFG 建议；末尾务必附带完整可解析的 ```nai-json 代码块（含角色 x/y 坐标）供 RK 图像编辑器一键生成导入 PNG。'
+        )
+    elif lock_layout and norm['panels']:
+        compact_layout = {
+            'schema': SCHEMA_VERSION,
+            'template_id': norm['template_id'],
+            'name': norm['name'],
+            'canvas': norm['canvas'],
+            'panels': [
+                {
+                    'index': p['index'],
+                    'id': p['id'],
+                    'rect': p['rect'],
+                    'position_zh': p['position_zh'],
+                    'position_en': p['position_en'],
+                    'nai_anchor': p['nai_anchor'],
+                    'center': p['center'],
+                    'role': p.get('role', ''),
+                }
+                for p in norm['panels']
+            ],
+        }
+        sections.append(
+            '【模式：NovelAI V5 漫画分镜 · 已锁定 RK 分格布局】\n'
+            '请严格基于以下已锁定的分格布局进行同人/原创漫画分镜创作（禁止增删或改动格数与几何方位），'
+            '如涉及二创角色请先联网核实官方外观、Danbooru 标签与口癖；无需输出分辨率/Steps/CFG 建议；'
+            '回复请包含更新了各格 `role` 的 ```rk-comic-layout``` 代码块，并在末尾附带完整可解析的 ```nai-json``` 代码块供 RK 一键生成分镜卡 PNG：\n\n'
+            + format_layout_table(norm)
+            + '\n\n```rk-comic-layout\n'
+            + json.dumps(compact_layout, ensure_ascii=False, indent=2)
+            + '\n```'
+        )
+    else:
+        canvas = norm['canvas']
+        bleed_txt = '满屏无外白边' if canvas['bleed'] else f'外边距 {canvas["margin_px"]}px'
+        sections.append(
+            '【模式：NovelAI V5 漫画分镜 · AI 自主构思分格】\n'
+            f'目标画布参考：`{canvas["width"]}×{canvas["height"]}`、阅读顺序 `{canvas["reading_order"]}`、{bleed_txt}。\n'
+            '请先根据剧情张力自主构思最合适的漫画格画法（可按需酌情加入特写条、大小格反差或适度出框大图，非刚需），'
+            '如涉及二创角色请先联网核实标准标签、默认外观与口癖；无需输出分辨率/Steps/CFG 建议；'
+            '回复请输出标准 ```rk-comic-layout``` 分格 JSON（可参考预设模板 ID 或设为 `"custom"` 自定义坐标），'
+            '并在末尾附带完整可解析的 ```nai-json``` 代码块供 RK 一键生成分镜卡 PNG。'
+        )
+
+    if active_chars:
+        clines = ['【附带 RK 人物预设（提及对应角色时请原样沿用固定外观标签与专属 UC）】']
+        for ch in active_chars:
+            parts = []
+            if ch.get('appearance_tags', '').strip():
+                parts.append('外观=' + ch['appearance_tags'].strip())
+            if ch.get('undesired', '').strip():
+                parts.append('UC=' + ch['undesired'].strip())
+            if ch.get('persona', '').strip():
+                parts.append('人设=' + ch['persona'].strip())
+            clines.append(f'- {ch["name"].strip()}：' + '；'.join(parts))
+        sections.append('\n'.join(clines))
+
+    story = str(story_text or '').strip()
+    if story:
+        sections.append('【本页剧情 / 画面需求】\n' + story)
+    else:
+        sections.append('【本页剧情 / 画面需求】\n（在这里写你的同人作品名、出场角色与剧情想法…）')
+
+    return '\n\n'.join(sections)
+
