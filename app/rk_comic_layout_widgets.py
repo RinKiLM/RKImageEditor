@@ -248,6 +248,11 @@ class ComicPanelCanvas(QWidget):
         self._drag_preview_rect = None
         self._snap_guides = []
         self._hover_knife = None
+        self._char_markers = []
+
+    def set_character_markers(self, markers):
+        self._char_markers = list(markers or [])
+        self.update()
 
     # ---- State Accessors ----
     def layout_data(self):
@@ -802,6 +807,25 @@ class ComicPanelCanvas(QWidget):
                 right_pt = QPointF(mx - ux * 4.0 + uy * 4.0, my - uy * 4.0 - ux * 4.0)
                 p.setBrush(QColor(30, 215, 96, 180))
                 p.drawPolygon(QPolygonF([tip, left_pt, right_pt]))
+
+        if self._char_markers:
+            for idx_m, mk in enumerate(self._char_markers):
+                mx = page.left() + float(mk.get('x', 0.5)) * page.width()
+                my = page.top() + float(mk.get('y', 0.5)) * page.height()
+                col = QColor(mk.get('color') or '#3b82f6')
+                p.setPen(QPen(QColor('#0b0b0b'), 1.5))
+                p.setBrush(col)
+                p.drawEllipse(QPointF(mx, my), 6.0, 6.0)
+                tag = str(mk.get('label') or f'C{idx_m + 1}')[:12]
+                if tag:
+                    p.setFont(QFont('Microsoft YaHei UI', 8, QFont.Weight.DemiBold))
+                    tw = max(32.0, len(tag) * 9.0 + 10.0)
+                    pill = QRectF(mx - tw * 0.5, my + 8.0, tw, 17.0)
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(QColor(18, 18, 22, 215))
+                    p.drawRoundedRect(pill, 4.0, 4.0)
+                    p.setPen(QColor('#ffffff'))
+                    p.drawText(pill, Qt.AlignmentFlag.AlignCenter, tag)
 
         if self._tool == 'select' and len(self._selected) == 1:
             idx = self._selected[0]

@@ -8,6 +8,7 @@ Wan2.2_5B_官方界面工作流.json
 Wan模型清单.json
 assets/app.ico
 assets/check.svg
+assets/comic_danbooru_zh.json
 assets/down.svg
 assets/icons/app.svg
 assets/icons/batch.svg
@@ -16,6 +17,7 @@ assets/icons/chevron-down.svg
 assets/icons/chevron-left.svg
 assets/icons/chevron-right.svg
 assets/icons/chevron-up.svg
+assets/icons/comic.svg
 assets/icons/compare.svg
 assets/icons/edit.svg
 assets/icons/eye.svg
@@ -66,8 +68,11 @@ rk_batch.py
 rk_catalog.py
 rk_chat.py
 rk_chat_page.py
+rk_comic_book.py
 rk_comic_layout.py
 rk_comic_layout_widgets.py
+rk_comic_page.py
+rk_danbooru_dict.py
 rk_icons.py
 rk_launcher.py
 rk_media.py

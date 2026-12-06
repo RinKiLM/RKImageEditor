@@ -34,6 +34,7 @@ from rk_studio_pages import EditPage, UpscalePage, BatchPage, SettingsPage, Libr
 from rk_prompt_page import PromptPage
 from rk_video_page import VideoPage
 from rk_chat_page import ChatPage
+from rk_comic_page import ComicPage
 
 
 def read_data(path, default):
@@ -166,6 +167,8 @@ class StudioWindow(QMainWindow):
         self.register_feature(FeatureSpec('prompts', '提示词', '读取原图记录 · Danbooru 标签反推 · 视觉 API 与工作流', lambda _: self.prompts))
         self.chat = ChatPage(self)
         self.register_feature(FeatureSpec('chat', '创作助手', 'NovelAI V5 漫画分镜 · 对白翻译 · 人物预设', lambda _: self.chat))
+        self.comic = ComicPage(self)
+        self.register_feature(FeatureSpec('comic', '漫画工坊', '按册编辑 · 角色多套服装 · Danbooru 词典转译', lambda _: self.comic))
         self.video = VideoPage(self)
         self.register_feature(FeatureSpec('video', '图生视频', 'Wan / MiniMax H3 本地生成 · Grok · Seedance', lambda _: self.video))
         self.register_feature(FeatureSpec('batch', '批处理', '组合重命名、超分和元数据操作', lambda _: self.batch, '批处理'))
@@ -399,7 +402,7 @@ class StudioWindow(QMainWindow):
             'settings': '设置与扩展',
         }.get(spec.key, spec.title)
         nav = MotionButton(text, nav=True)
-        nav.set_glyph(spec.key if spec.key in ('edit', 'upscale', 'batch', 'library', 'settings', 'prompts', 'chat', 'video') else 'plus')
+        nav.set_glyph(spec.key if spec.key in ('edit', 'upscale', 'batch', 'library', 'settings', 'prompts', 'chat', 'comic', 'video') else 'plus')
         nav.clicked.connect(lambda checked=False, key=spec.key: self.navigate(key))
         if hasattr(self, 'nav_insert'):
             self.nav_layout.insertWidget(self.nav_insert, nav)
@@ -932,6 +935,9 @@ class StudioWindow(QMainWindow):
         if kind == 'video':
             self.video.accept_result(result)
             return
+        if kind in ('comic_panel_translated', 'comic_panel_refused', 'comic_page_translated'):
+            self.comic.accept_result(result)
+            return
         if kind == 'preview':
             self.fill_plan(result['plan'])
             self.task_text.setText('计划已更新，运行时会按最新设置重新生成。')
@@ -1073,6 +1079,7 @@ class StudioWindow(QMainWindow):
         )
         data['prompt_tools'] = self.prompts.settings()
         data['chat_tools'] = self.chat.settings()
+        data['comic_studio'] = self.comic.settings()
         data['video_tools'] = self.video.settings()
         if self.monitor:
             data['monitor_position'] = [self.monitor.x(), self.monitor.y()]

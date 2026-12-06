@@ -49,6 +49,9 @@ def diagnostic(folder):
     assert 'chat' in window.features and len(window.chat.presets)>=3
     window.navigate('chat');window.chat.set_source(str(fixture))
     QTest.qWait(200);window.grab().save(str(output/'chat_workspace_preview.png'));result['creative_assistant']=True
+    assert 'comic' in window.features and window.comic.book is not None and window.comic.page is not None
+    window.navigate('comic')
+    QTest.qWait(200);window.grab().save(str(output/'comic_studio_preview.png'));result['comic_studio']=True
     from rk_wan import native_graph
     graph=native_graph({'profile':'5b','width':256,'height':256,'frames':9,'steps':4},'fixture.png')
     assert graph['7']['class_type']=='Wan22ImageToVideoLatent' and 'video' in window.features
