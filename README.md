@@ -14,7 +14,7 @@
 
 ## 简介
 
-**RK 图像编辑器（RKImageEditor）** 是一款为 NovelAI / AI 插画与漫画创作者设计的本地桌面工作台，使用 PySide6 构建深色高对比界面，将日常高频的**元数据清洗、多模型超分对比、Qwen 单图编辑抠图、提示词检查/多模型反推对比、创作助手（漫画分格画布编辑器 + NAI V5 分镜/单图提示词 + 可拖拽官方导入 PNG），以及本地/云端图生视频**统一整合在一个轻量、隐私优先的桌面应用中。
+**RK 图像编辑器（RKImageEditor）** 是一款为 NovelAI / AI 插画与漫画创作者设计的本地桌面工作台，使用 PySide6 构建深色高对比界面，将日常高频的**元数据清洗、多模型超分对比、Qwen 单图编辑抠图、提示词检查/多模型反推对比、创作助手（对话式分镜/单图提示词）、独立按册漫画工坊（多套服装资产 + 静态 Danbooru 词库召回 + 云端/本地无审查混合转译），以及本地/云端图生视频**统一整合在一个轻量、隐私优先的桌面应用中。
 
 > 界面进程与 GPU 推理环境完全分离：GUI 无需安装 PyTorch / ONNX Runtime，推理任务通过独立子进程或本机 ComfyUI 服务按需调度，处理完成自动释放显存。
 
@@ -37,6 +37,11 @@
 
 ![创作助手与漫画分格画布编辑器](docs/images/comic-layout-studio.png)
 
+### 漫画工坊（按册连续分镜与多后端混合转译）
+面向连续剧情漫画的独立三栏工作台：支持按「册（Book）」管理多页与角色多套服装资产、拖入外部旗舰 Skill `.json`/`.png` 分镜卡一键建档、画布点击选格叠加角色锚点、基于内置 10,000+ 静态 Danbooru 标签库按格独立召回与双语搜词，并支持 DeepSeek / OpenRouter / Grok 等云端主力与本地 LM Studio（如 Qwen3.5 无审查模型）单格无缝切换及拒答一键兜底。
+
+![漫画工坊](docs/images/comic-studio.png)
+
 ---
 
 ## 核心功能
@@ -48,6 +53,7 @@
 | **批处理与隐私清洗** | 组合执行批量重命名（按日期/文件名排序编号、保留子目录结构）、多模型批量超分与 PNG 元数据清理/声明替换；支持清除 NovelAI Alpha/RGB Stealth 隐藏副本。 |
 | **提示词工作台** | 原始记录（公开文本 / Stealth 隐写 / EXIF / V4 角色词）与反推结果严格分离；支持本地 WD SwinV2 v3 CPU 反推、OpenAI / DeepSeek / OpenRouter / Grok 视觉 API 及多模型差异高亮对比。 |
 | **创作助手（NAI V5 分镜 & 单图）** | 内置「漫画分镜」「单图构图与姿势」「对白多语翻译」「发布文案」独立模式；集成交互式漫画分格画布编辑器（16 套标准模板、自由绘制/刀切/合并、XY-Cut 阅读排号、标准化 `rk_comic_layout_v1` JSON 与 PNG 蓝图导出）；支持勾选出场角色强制注入外观与 UC、自动生成可直接拖入 NovelAI 官网的多角色元数据 PNG 及槽位坐标编辑器、可折叠思考过程（DeepSeek 思考自动抬升 Token 上限防截断）、示范范例/尾注提醒/续写与 OpenRouter 节点路由；并提供**外部旗舰模型互联**（精简分镜手册、一键「发给外部AI」、裸 JSON / Markdown 粘贴导入及 `.json` 分镜卡直接拖入成图；也可搭配独立开源 Agent Skill [novelai-storyboard-skill](https://github.com/RinKiLM/novelai-storyboard-skill) 使用，将 Agent 生成的分镜 `.json` 直接拖入 RK 微调格子与坐标）。 |
+| **漫画工坊（按册编辑）** | 独立于自由聊天的连续漫画生产工作台：按「册（Book）」组织公共画风、全局 UC、场景预设与**角色底卡 + 多套命名服装预设**（可从「创作助手」一键导入角色，也可直接拖入外部旗舰 Skill `.json`/`.png` 分镜卡自动提取角色与服装建档）；翻页可继承上一页末尾场景与服装状态；中栏画布直观点击选格并叠加角色坐标锚点、实时监控 `≤6` 角色槽与整页 Token 安全区；右栏支持逐格点选角色/服装/景别/气泡类型，自动调用内置 `10,861` 词静态 Danbooru 标签库与中英漫画词典做**按格独立召回、同义纠偏与中英查词插入**；支持单格或整页调用 DeepSeek / OpenRouter / Grok / OpenAI 与本地 LM Studio（本地模型自动关闭 thinking 防死循环），云端触发内容审查时自动弹出内联横幅一键切换本地无审查模型重试本格；最终由 Python 确定性拼装并一键导出 verified NovelAI V5 分镜卡 PNG 与标准 JSON。 |
 | **图生视频（持续演进中）** | 集成 Wan 2.2 / MiniMax H3 本地生成模板及 Grok / OpenRouter 异步云端视频接口（支持断点续查、静音预览与系统完整播放）。 |
 | **性能监控** | 底部内置实时 CPU / GPU 指标胶囊，一键呼出可置顶、可折叠的硬件曲线悬浮窗。 |
 
@@ -93,7 +99,7 @@ python -X utf8 tools/dev.py
 ```powershell
 python -X utf8 tests/run.py
 # 或按模块单独运行：
-python -X utf8 tests/run.py batch chat comic_layout prompts video references desktop
+python -X utf8 tests/run.py batch chat comic_book comic_layout prompts video references desktop
 ```
 
 ### 4. Windows 打包构建（可选）
@@ -113,12 +119,12 @@ RKImageEditor/
 ├── app/                 # 核心源码、SVG 图标资源、工作流模板与模型目录
 │   ├── rk_studio.py     # 主窗口 Shell、功能注册表与任务生命周期
 │   ├── rk_qt_widgets.py # Design System、交互式画布、动画控件与浮层提示
-│   ├── rk_studio_pages.py / rk_prompt_page.py / rk_chat_page.py / rk_video_page.py
-│   ├── rk_chat.py / rk_comic_layout.py / rk_comic_layout_widgets.py / rk_nai_card.py
+│   ├── rk_studio_pages.py / rk_prompt_page.py / rk_chat_page.py / rk_comic_page.py / rk_video_page.py
+│   ├── rk_chat.py / rk_comic_book.py / rk_danbooru_dict.py / rk_comic_layout.py / rk_comic_layout_widgets.py / rk_nai_card.py
 │   ├── nai_metadata_tool.py / rk_pipeline.py / rk_batch.py / nai_upscale.py
 │   ├── rk_qwen.py / rk_prompts.py / rk_prompt_compare.py
 │   └── rk_wan.py / rk_minimax.py / rk_video_api.py
-├── tests/               # 7 组独立进程离线回归测试（含离屏 UI 自检）
+├── tests/               # 8 组独立进程离线回归测试（含离屏 UI 自检）
 ├── tools/               # 开发入口、本地依赖准备与 Windows 发布打包脚本
 └── docs/                # 功能使用手册、扩展开发指南与预览截图
 ```
@@ -142,7 +148,8 @@ RKImageEditor/
 - [x] 本地 WD Tagger + 多视觉 API 提示词对比工作台
 - [x] 创作助手：漫画分格画布编辑器、单图构图预设、角色预设注入与 NovelAI V5 可拖拽元数据导入图
 - [x] 暗黑桌面 Design System 重构与交互式画布升级
-- [ ] **进行中**：漫画分镜工作台进阶演进（逐格内容细化联动）与图生视频工作流深化
+- [x] 独立漫画工坊：按册编辑、角色多套服装资产、外部 Skill 卡导入建档、静态 Danbooru 词库召回与云端/本地无审查混合转译
+- [ ] **进行中**：漫画工坊进阶演进（成品图连页阅览、本地视觉姿势参考反推）与图生视频工作流深化
 
 ---
 
